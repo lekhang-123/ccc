@@ -1,13 +1,5 @@
--- ============================================================
---  NO COOLDOWN - bản public (fix reset + fix false vẫn chạy)
---  Bật/tắt:
---    1) Sửa ENABLED bên dưới (true/false), hoặc
---    2) getgenv().NoCD_Enabled = true/false TRƯỚC khi load
---  Lưu ý: biến môi trường chỉ ưu tiên khi được set RÕ RÀNG
--- ============================================================
-local ENABLED = true   -- <<< CHỈNH Ở ĐÂY: true = bật, false = tắt
+local ENABLED = true
 
--- Chỉ ghi đè nếu người dùng set biến môi trường (không phải nil)
 if getgenv then
 	local env = getgenv().NoCD_Enabled
 	if env == true or env == false then
@@ -16,7 +8,6 @@ if getgenv then
 end
 
 if not ENABLED then
-	-- nếu đang có session cũ thì tắt nó luôn
 	if getgenv and getgenv().NoCDHub then
 		local old = getgenv().NoCDHub
 		old.enabled = false
@@ -107,8 +98,6 @@ local function zeroSkillCooldowns()
 	cdBusy = false
 end
 
--- Khi character reset: xóa cache, chờ skill table mới rồi quét lại
--- Quét nhiều lần để chắc chắn bắt được bảng skill vừa tạo
 local function scheduleRebuildAfterReset()
 	if rebuildPending then return end
 	rebuildPending = true
@@ -118,7 +107,6 @@ local function scheduleRebuildAfterReset()
 			task.wait(0.5)
 			if not hub.enabled then break end
 			task.spawn(zeroSkillCooldowns)
-			-- nếu đã tìm thấy bảng skill thì quét thêm 1 lần nữa rồi dừng
 			if #cachedSkillTables > 0 and i >= 2 then break end
 		end
 		rebuildPending = false
