@@ -1,9 +1,27 @@
+-- ============================================================
+--  NO COOLDOWN - bản public (fix reset + fix false vẫn chạy)
+--  Bật/tắt:
+--    1) Sửa ENABLED bên dưới (true/false), hoặc
+--    2) getgenv().NoCD_Enabled = true/false TRƯỚC khi load
+--  Lưu ý: biến môi trường chỉ ưu tiên khi được set RÕ RÀNG
+-- ============================================================
 local ENABLED = true   -- <<< CHỈNH Ở ĐÂY: true = bật, false = tắt
-if getgenv and getgenv().NoCD_Enabled ~= nil then
-	ENABLED = getgenv().NoCD_Enabled
+
+-- Chỉ ghi đè nếu người dùng set biến môi trường (không phải nil)
+if getgenv then
+	local env = getgenv().NoCD_Enabled
+	if env == true or env == false then
+		ENABLED = env
+	end
 end
 
 if not ENABLED then
+	-- nếu đang có session cũ thì tắt nó luôn
+	if getgenv and getgenv().NoCDHub then
+		local old = getgenv().NoCDHub
+		old.enabled = false
+		if old.conn then pcall(function() old.conn:Disconnect() end) end
+	end
 	return
 end
 
@@ -39,6 +57,7 @@ end
 
 local cachedSkillTables, lastCacheTime, cdBusy = {}, 0, false
 local lastChar = nil
+local rebuildPending = false
 
 local function rebuildSkillTableCache()
 	if type(getgc) ~= "function" then return 0 end
@@ -64,49 +83,70 @@ end
 local function zeroSkillCooldowns()
 	if cdBusy then return end
 	cdBusy = true
-	if #cachedSkillTables == 0 or (os.clock() - lastCacheTime >= 8) then
-		rebuildSkillTableCache()
-	end
-	for i = #cachedSkillTables, 1, -1 do
-		local tbl = cachedSkillTables[i]
-		if type(tbl) == "table" then
-			for k, v in pairs(tbl) do
-				if isSkillCdField(k) then
-					if type(v) == "number" and v ~= 0 then
-						pcall(function() rawset(tbl, k, 0) end)
-					elseif type(v) == "boolean" and v == true then
-						pcall(function() rawset(tbl, k, false) end)
+	pcall(function()
+		if #cachedSkillTables == 0 or (os.clock() - lastCacheTime >= 8) then
+			rebuildSkillTableCache()
+		end
+		for i = #cachedSkillTables, 1, -1 do
+			local tbl = cachedSkillTables[i]
+			if type(tbl) == "table" then
+				for k, v in pairs(tbl) do
+					if isSkillCdField(k) then
+						if type(v) == "number" and v ~= 0 then
+							pcall(function() rawset(tbl, k, 0) end)
+						elseif type(v) == "boolean" and v == true then
+							pcall(function() rawset(tbl, k, false) end)
+						end
 					end
 				end
+			else
+				table.remove(cachedSkillTables, i)
 			end
-		else
-			table.remove(cachedSkillTables, i)
 		end
-	end
+	end)
 	cdBusy = false
+end
+
+-- Khi character reset: xóa cache, chờ skill table mới rồi quét lại
+-- Quét nhiều lần để chắc chắn bắt được bảng skill vừa tạo
+local function scheduleRebuildAfterReset()
+	if rebuildPending then return end
+	rebuildPending = true
+	task.spawn(function()
+		resetCache()
+		for i = 1, 6 do
+			task.wait(0.5)
+			if not hub.enabled then break end
+			task.spawn(zeroSkillCooldowns)
+			-- nếu đã tìm thấy bảng skill thì quét thêm 1 lần nữa rồi dừng
+			if #cachedSkillTables > 0 and i >= 2 then break end
+		end
+		rebuildPending = false
+	end)
 end
 
 local function watchCharacter()
 	local char = lp.Character
 	if char ~= lastChar then
 		lastChar = char
-		resetCache()
-		task.spawn(zeroSkillCooldowns)
+		if char then
+			scheduleRebuildAfterReset()
+		else
+			resetCache()
+		end
 	end
 end
 
 lp.CharacterAdded:Connect(function(char)
 	lastChar = char
-	resetCache()
-	task.wait(0.5)
-	task.spawn(zeroSkillCooldowns)
+	scheduleRebuildAfterReset()
 end)
 
 lp.CharacterRemoving:Connect(function()
 	resetCache()
 end)
 
-if hub.conn then hub.conn:Disconnect() end
+if hub.conn then pcall(function() hub.conn:Disconnect() end) end
 hub.conn = RunService.Heartbeat:Connect(function()
 	if not hub.enabled then return end
 	watchCharacter()
