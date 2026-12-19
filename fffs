@@ -12,6 +12,12 @@ if not ENABLED then
 		local old = getgenv().NoCDHub
 		old.enabled = false
 		if old.conn then pcall(function() old.conn:Disconnect() end) end
+		if old.toolConns then
+			for _, c in ipairs(old.toolConns) do
+				pcall(function() c:Disconnect() end)
+			end
+			old.toolConns = {}
+		end
 	end
 	return
 end
@@ -23,6 +29,7 @@ local lp = Players.LocalPlayer
 local hub = getgenv and getgenv().NoCDHub or {}
 getgenv().NoCDHub = hub
 hub.enabled = true
+hub.toolConns = hub.toolConns or {}
 
 local function isSkillCdField(k)
 	if type(k) ~= "string" or k == "BasicAttackCooldown" then return false end
@@ -125,14 +132,45 @@ local function watchCharacter()
 	end
 end
 
+-- ============================================================
+-- WATCH TOOL EQUIP: rebuild cache khi equip Tool mới
+-- ============================================================
+local function attachToolWatcher(char)
+	if not char then return end
+
+	-- Tránh gắn trùng watcher cho cùng 1 char
+	if char:GetAttribute("NoCDToolWatched") then return end
+	char:SetAttribute("NoCDToolWatched", true)
+
+	local conn = char.ChildAdded:Connect(function(child)
+		if not hub.enabled then return end
+		if child:IsA("Tool") then
+			-- Đợi game khởi tạo bảng cooldown cho Tool rồi rebuild cache
+			task.wait(0.25)
+			if hub.enabled then
+				scheduleRebuildAfterReset()
+			end
+		end
+	end)
+
+	table.insert(hub.toolConns, conn)
+end
+
 lp.CharacterAdded:Connect(function(char)
 	lastChar = char
 	scheduleRebuildAfterReset()
+	task.wait(0.4)
+	attachToolWatcher(char)
 end)
 
 lp.CharacterRemoving:Connect(function()
 	resetCache()
 end)
+
+-- Gắn watcher cho Character hiện tại (nếu đã có sẵn)
+if lp.Character then
+	attachToolWatcher(lp.Character)
+end
 
 if hub.conn then pcall(function() hub.conn:Disconnect() end) end
 hub.conn = RunService.Heartbeat:Connect(function()
@@ -140,6 +178,40 @@ hub.conn = RunService.Heartbeat:Connect(function()
 	watchCharacter()
 	if os.clock() - lastCacheTime >= 0.35 then
 		task.spawn(zeroSkillCooldowns)
+	end
+end)
+
+-- ============================================================
+-- QUÉT BACKPACK ĐỊNH KỲ: đảm bảo mọi Tool trong Backpack
+-- đều được game khởi tạo bảng cooldown và script bắt được
+-- ============================================================
+task.spawn(function()
+	while task.wait(2) do
+		if not hub.enabled then continue end
+		pcall(function()
+			local bp = lp:FindFirstChild("Backpack")
+			local char = lp.Character
+			local hasNewTool = false
+			if bp then
+				for _, t in ipairs(bp:GetChildren()) do
+					if t:IsA("Tool") and not t:GetAttribute("NoCDSeen") then
+						t:SetAttribute("NoCDSeen", true)
+						hasNewTool = true
+					end
+				end
+			end
+			if char then
+				for _, t in ipairs(char:GetChildren()) do
+					if t:IsA("Tool") and not t:GetAttribute("NoCDSeen") then
+						t:SetAttribute("NoCDSeen", true)
+						hasNewTool = true
+					end
+				end
+			end
+			if hasNewTool then
+				scheduleRebuildAfterReset()
+			end
+		end)
 	end
 end)
 
