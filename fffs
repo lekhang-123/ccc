@@ -1,33 +1,49 @@
 -- ============================================================
---  NO COOLDOWN - bản public (fix reset + fix false vẫn chạy)
---  Bật/tắt:
---    1) Sửa ENABLED bên dưới (true/false), hoặc
---    2) getgenv().NoCD_Enabled = true/false TRƯỚC khi load
---  Lưu ý: biến môi trường chỉ ưu tiên khi được set RÕ RÀNG
+--  NO COOLDOWN - bản fix hoàn chỉnh
+--  Bật/tắt (theo thứ tự ưu tiên):
+--    1) getgenv().NoCD_Enabled = true/false
+--    2) shared.NoCD_Enabled = true/false
+--    3) Sửa ENABLED bên dưới
 -- ============================================================
-local ENABLED = true   -- <<< CHỈNH Ở ĐÂY: true = bật, false = tắt
+local ENABLED = true
 
--- Chỉ ghi đè nếu người dùng set biến môi trường (không phải nil)
-if getgenv then
-	local env = getgenv().NoCD_Enabled
-	if env == true or env == false then
-		ENABLED = env
+local function readToggle()
+	if getgenv then
+		local v = getgenv().NoCD_Enabled
+		if v == true or v == false then return v end
+	end
+	if shared then
+		local v = shared.NoCD_Enabled
+		if v == true or v == false then return v end
+	end
+	return ENABLED
+end
+
+ENABLED = readToggle()
+
+-- Hàm kill session cũ (dùng cho cả khi tắt lẫn khi load lại)
+local function killOldSession()
+	if not getgenv then return end
+	local old = getgenv().NoCDHub
+	if old then
+		old.enabled = false
+		if old.conn then
+			pcall(function() old.conn:Disconnect() end)
+			old.conn = nil
+		end
 	end
 end
 
 if not ENABLED then
-	-- nếu đang có session cũ thì tắt nó luôn
-	if getgenv and getgenv().NoCDHub then
-		local old = getgenv().NoCDHub
-		old.enabled = false
-		if old.conn then pcall(function() old.conn:Disconnect() end) end
-	end
+	killOldSession()
 	return
 end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local lp = Players.LocalPlayer
+
+killOldSession()
 
 local hub = getgenv and getgenv().NoCDHub or {}
 getgenv().NoCDHub = hub
@@ -81,6 +97,8 @@ local function resetCache()
 end
 
 local function zeroSkillCooldowns()
+	-- CHECK QUAN TRỌNG: nếu đã tắt thì không làm gì, kể cả khi bị gọi nhầm
+	if not hub.enabled then return end
 	if cdBusy then return end
 	cdBusy = true
 	pcall(function()
@@ -88,6 +106,7 @@ local function zeroSkillCooldowns()
 			rebuildSkillTableCache()
 		end
 		for i = #cachedSkillTables, 1, -1 do
+			if not hub.enabled then break end
 			local tbl = cachedSkillTables[i]
 			if type(tbl) == "table" then
 				for k, v in pairs(tbl) do
@@ -107,8 +126,6 @@ local function zeroSkillCooldowns()
 	cdBusy = false
 end
 
--- Khi character reset: xóa cache, chờ skill table mới rồi quét lại
--- Quét nhiều lần để chắc chắn bắt được bảng skill vừa tạo
 local function scheduleRebuildAfterReset()
 	if rebuildPending then return end
 	rebuildPending = true
@@ -118,7 +135,6 @@ local function scheduleRebuildAfterReset()
 			task.wait(0.5)
 			if not hub.enabled then break end
 			task.spawn(zeroSkillCooldowns)
-			-- nếu đã tìm thấy bảng skill thì quét thêm 1 lần nữa rồi dừng
 			if #cachedSkillTables > 0 and i >= 2 then break end
 		end
 		rebuildPending = false
