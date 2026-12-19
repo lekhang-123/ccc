@@ -1,0 +1,118 @@
+local ENABLED = true   -- <<< CHỈNH Ở ĐÂY: true = bật, false = tắt
+if getgenv and getgenv().NoCD_Enabled ~= nil then
+	ENABLED = getgenv().NoCD_Enabled
+end
+
+if not ENABLED then
+	return
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local lp = Players.LocalPlayer
+
+local hub = getgenv and getgenv().NoCDHub or {}
+getgenv().NoCDHub = hub
+hub.enabled = true
+
+local function isSkillCdField(k)
+	if type(k) ~= "string" or k == "BasicAttackCooldown" then return false end
+	local low = string.lower(k)
+	if string.find(low, "basicattack", 1, true) or string.find(low, "m1", 1, true) then return false end
+	return k == "Cooldown" or k == "cD" or string.find(low, "cooldown", 1, true) ~= nil
+end
+
+local function hasSkillCdSignature(tbl)
+	if type(tbl) ~= "table" then return false end
+	for k, v in pairs(tbl) do
+		if isSkillCdField(k) then return true end
+		if type(k) == "string" and type(v) == "function" then
+			local low = string.lower(k)
+			if low == "getcooldown" or low == "geteffectivecooldown" or low == "setcooldown"
+			or low == "startcooldownafteraction" or low == "getpcd" then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local cachedSkillTables, lastCacheTime, cdBusy = {}, 0, false
+local lastChar = nil
+
+local function rebuildSkillTableCache()
+	if type(getgc) ~= "function" then return 0 end
+	local found, seen, count = {}, {}, 0
+	for _, obj in ipairs(getgc(true)) do
+		if type(obj) == "table" and not seen[obj] then
+			seen[obj] = true
+			if hasSkillCdSignature(obj) then table.insert(found, obj) end
+			count += 1
+			if count % 350 == 0 then task.wait() end
+		end
+	end
+	cachedSkillTables, lastCacheTime = found, os.clock()
+	return #cachedSkillTables
+end
+
+local function resetCache()
+	cachedSkillTables = {}
+	lastCacheTime = 0
+	cdBusy = false
+end
+
+local function zeroSkillCooldowns()
+	if cdBusy then return end
+	cdBusy = true
+	if #cachedSkillTables == 0 or (os.clock() - lastCacheTime >= 8) then
+		rebuildSkillTableCache()
+	end
+	for i = #cachedSkillTables, 1, -1 do
+		local tbl = cachedSkillTables[i]
+		if type(tbl) == "table" then
+			for k, v in pairs(tbl) do
+				if isSkillCdField(k) then
+					if type(v) == "number" and v ~= 0 then
+						pcall(function() rawset(tbl, k, 0) end)
+					elseif type(v) == "boolean" and v == true then
+						pcall(function() rawset(tbl, k, false) end)
+					end
+				end
+			end
+		else
+			table.remove(cachedSkillTables, i)
+		end
+	end
+	cdBusy = false
+end
+
+local function watchCharacter()
+	local char = lp.Character
+	if char ~= lastChar then
+		lastChar = char
+		resetCache()
+		task.spawn(zeroSkillCooldowns)
+	end
+end
+
+lp.CharacterAdded:Connect(function(char)
+	lastChar = char
+	resetCache()
+	task.wait(0.5)
+	task.spawn(zeroSkillCooldowns)
+end)
+
+lp.CharacterRemoving:Connect(function()
+	resetCache()
+end)
+
+if hub.conn then hub.conn:Disconnect() end
+hub.conn = RunService.Heartbeat:Connect(function()
+	if not hub.enabled then return end
+	watchCharacter()
+	if os.clock() - lastCacheTime >= 0.35 then
+		task.spawn(zeroSkillCooldowns)
+	end
+end)
+
+task.spawn(zeroSkillCooldowns)
